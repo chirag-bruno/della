@@ -1,0 +1,148 @@
+version: '3'
+
+vars:
+  DELLAD_PKG: github.com/chirag-bruno/dellad
+  BINDATA_DIR: internal/bindata/bin
+  # Detect current OS/ARCH
+  GOOS:
+    sh: go env GOOS
+  GOARCH:
+    sh: go env GOARCH
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  dellad:build:
+    desc: Build dellad daemon for current platform and embed it
+    cmds:
+      - mkdir -p {{.BINDATA_DIR}}/{{.GOOS}}-{{.GOARCH}}
+      - |
+        BINARY_NAME="dellad"
+        if [ "{{.GOOS}}" = "windows" ]; then
+          BINARY_NAME="dellad.exe"
+        fi
+        echo "Building dellad for {{.GOOS}}/{{.GOARCH}}..."
+        cd $(go list -m -f '{{`{{.Dir}}`}}' {{.DELLAD_PKG}}) && \
+          go build -o "{{.USER_WORKING_DIR}}/{{.BINDATA_DIR}}/{{.GOOS}}-{{.GOARCH}}/$BINARY_NAME" ./cmd/dellad
+    vars:
+      USER_WORKING_DIR:
+        sh: pwd
+
+  dellad:build:all:
+    desc: Build dellad daemon for all supported platforms
+    cmds:
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "darwin", TARGET_ARCH: "amd64" }
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "darwin", TARGET_ARCH: "arm64" }
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "linux", TARGET_ARCH: "amd64" }
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "linux", TARGET_ARCH: "arm64" }
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "windows", TARGET_ARCH: "amd64" }
+
+  dellad:build:platform:
+    desc: Build dellad for a specific platform
+    internal: true
+    cmds:
+      - mkdir -p {{.BINDATA_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}
+      - |
+        BINARY_NAME="dellad"
+        if [ "{{.TARGET_OS}}" = "windows" ]; then
+          BINARY_NAME="dellad.exe"
+        fi
+        echo "Building dellad for {{.TARGET_OS}}/{{.TARGET_ARCH}}..."
+        DELLAD_DIR=$(go list -m -f '{{`{{.Dir}}`}}' {{.DELLAD_PKG}})
+        cd "$DELLAD_DIR" && \
+          GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED=0 \
+          go build -o "{{.USER_WORKING_DIR}}/{{.BINDATA_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/$BINARY_NAME" ./cmd/dellad
+    vars:
+      USER_WORKING_DIR:
+        sh: pwd
+
+  dellad:clean:
+    desc: Clean embedded dellad binaries
+    cmds:
+      - rm -rf {{.BINDATA_DIR}}/darwin-* {{.BINDATA_DIR}}/linux-* {{.BINDATA_DIR}}/windows-*
+
+  dev:
+    desc: Start Wails development mode (builds dellad first)
+    deps: [dellad:build, generate]
+    cmds:
+      - wails dev
+
+  build:
+    desc: Build the production application with embedded dellad
+    deps: [dellad:build, generate]
+    cmds:
+      - wails build
+
+  build:darwin:
+    desc: Build for macOS with embedded dellad (current arch)
+    deps: [dellad:build, generate]
+    cmds:
+      - wails build -platform darwin
+
+  build:darwin:universal:
+    desc: Build for macOS universal binary (requires both archs built)
+    cmds:
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "darwin", TARGET_ARCH: "amd64" }
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "darwin", TARGET_ARCH: "arm64" }
+      - task: generate
+      - wails build -platform darwin/universal
+
+  build:linux:
+    desc: Build for Linux with embedded dellad
+    cmds:
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "linux", TARGET_ARCH: "amd64" }
+      - task: generate
+      - wails build -platform linux/amd64
+
+  build:windows:
+    desc: Build for Windows with embedded dellad
+    cmds:
+      - task: dellad:build:platform
+        vars: { TARGET_OS: "windows", TARGET_ARCH: "amd64" }
+      - task: generate
+      - wails build -platform windows/amd64
+
+  frontend:install:
+    desc: Install frontend dependencies
+    dir: frontend
+    cmds:
+      - npm install
+
+  frontend:dev:
+    desc: Start frontend development server only
+    dir: frontend
+    cmds:
+      - npm run dev
+
+  generate:
+    desc: Build dellad and generate Go bridge + TypeScript hooks from gRPC definitions
+    deps: [dellad:build]
+    cmds:
+      - |
+        DELLAD_PATH=$(go list -m -f '{{`{{.Dir}}`}}' {{.DELLAD_PKG}})
+        DELLAD_PATH="$DELLAD_PATH" go run ./cmd/generate
+      - wails generate module
+
+  clean:
+    desc: Clean all build artifacts
+    cmds:
+      - rm -rf build/bin
+      - rm -f app_gen.go
+      - wails clean
+      - task: dellad:clean
+
+  doctor:
+    desc: Run Wails doctor to check dependencies
+    cmds:
+      - wails doctor
