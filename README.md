@@ -1,5 +1,9 @@
 # Della
 
+<div align="center">
+  <img src="frontend/src/assets/images/mascot.png" alt="Della mascot" width="200" />
+</div>
+
 A desktop application built with [Wails](https://wails.io) (Go + React) that provides a GUI for the `dellad` daemon.
 
 ## Architecture
